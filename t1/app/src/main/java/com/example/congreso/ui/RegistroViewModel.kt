@@ -58,6 +58,8 @@ class RegistroViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var envio by mutableStateOf<EstadoEnvio>(EstadoEnvio.Listo)
         private set
+    var intentosFallidos by mutableStateOf(0)
+        private set
     var catalogo by mutableStateOf<List<Departamento>>(emptyList())
         private set
 
@@ -127,7 +129,10 @@ class RegistroViewModel(app: Application) : AndroidViewModel(app) {
             tipo = Validacion.tipo(formulario.tipo),
         )
         errores = e
-        if (e.hayAlguno) return
+        if (e.hayAlguno) {
+            intentosFallidos++
+            return
+        }
         envio = EstadoEnvio.Guardando
         val f = formulario
         viewModelScope.launch {
@@ -175,6 +180,7 @@ class RegistroViewModel(app: Application) : AndroidViewModel(app) {
         formulario = RegistroUi()
         errores = ErroresUi()
         envio = EstadoEnvio.Listo
+        intentosFallidos = 0
     }
 
     private fun revalidarSiHayErrores(validar: () -> Unit) {

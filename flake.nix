@@ -36,6 +36,7 @@
               android-tools
               jdk21
               gradle
+              bun
             ])
             (with unstable; [
               typst

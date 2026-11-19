@@ -1,5 +1,23 @@
 package com.example.congreso.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -15,10 +33,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,14 +80,21 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -74,6 +102,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.congreso.data.Registro
@@ -81,8 +110,16 @@ import com.example.congreso.ui.theme.EstadoCompleto
 import com.example.congreso.ui.theme.EstadoParcial
 import com.example.congreso.ui.theme.EstadoVacio
 import com.example.congreso.ui.theme.FolioStyle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private const val TOTAL_CAMPOS = 8
+
+/** Segundos que un check de campo permanece visible antes de desvanecerse. */
+private const val CHECK_VISIBLE_MS = 1800L
+
+/** Clave única de error por campo para detectar nuevos errores tras pulsar Registrar. */
+private fun claveError(vararg errores: String?): Int = errores.filterNotNull().hashCode()
 
 @Composable
 fun RegistroPantalla(vm: RegistroViewModel = viewModel()) {
@@ -124,6 +161,35 @@ private fun FormularioRegistro(
 ) {
     val scroll = rememberScrollState()
     val foco = LocalFocusManager.current
+    val alcance = rememberCoroutineScope()
+
+    // Solicitudes de scroll por campo: tras un intento fallido, el primer campo
+    // con error se trae a la vista.
+    val vistaNombres = remember { BringIntoViewRequester() }
+    val vistaApellidos = remember { BringIntoViewRequester() }
+    val vistaDepartamento = remember { BringIntoViewRequester() }
+    val vistaProvincia = remember { BringIntoViewRequester() }
+    val vistaDistrito = remember { BringIntoViewRequester() }
+    val vistaDireccion = remember { BringIntoViewRequester() }
+    val vistaGrupo = remember { BringIntoViewRequester() }
+    val vistaTipo = remember { BringIntoViewRequester() }
+
+    LaunchedEffect(vm.intentosFallidos) {
+        if (vm.intentosFallidos == 0) return@LaunchedEffect
+        val e = vm.errores
+        val primero = listOf(
+            e.nombres to vistaNombres,
+            e.apellidos to vistaApellidos,
+            e.departamento to vistaDepartamento,
+            e.provincia to vistaProvincia,
+            e.distrito to vistaDistrito,
+            e.direccion to vistaDireccion,
+            e.grupoSanguineo to vistaGrupo,
+            e.tipo to vistaTipo,
+        ).firstOrNull { it.first != null }?.second
+        primero?.bringIntoView()
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -171,8 +237,12 @@ private fun FormularioRegistro(
                 error = vm.errores.nombres,
                 enabled = !guardando,
                 siguiente = true,
+                vista = vistaNombres,
                 onValor = vm::cambiarNombres,
-                onSiguiente = { foco.moveFocus(FocusDirection.Down) },
+                onSiguiente = {
+                    foco.moveFocus(FocusDirection.Down)
+                    alcance.launch { vistaApellidos.bringIntoView() }
+                },
             )
             CampoTexto(
                 etiqueta = "Apellidos",
@@ -180,8 +250,12 @@ private fun FormularioRegistro(
                 error = vm.errores.apellidos,
                 enabled = !guardando,
                 siguiente = true,
+                vista = vistaApellidos,
                 onValor = vm::cambiarApellidos,
-                onSiguiente = { foco.moveFocus(FocusDirection.Down) },
+                onSiguiente = {
+                    foco.moveFocus(FocusDirection.Down)
+                    alcance.launch { vistaDepartamento.bringIntoView() }
+                },
             )
 
             EncabezadoSeccion(
@@ -198,7 +272,9 @@ private fun FormularioRegistro(
                 enabled = !guardando && vm.catalogo.isNotEmpty(),
                 marcador = if (vm.catalogo.isEmpty()) "Cargando ubigeo…" else "Selecciona…",
                 conBusqueda = true,
+                vista = vistaDepartamento,
                 onElegir = vm::elegirDepartamento,
+                onElegido = { alcance.launch { vistaProvincia.bringIntoView() } },
             )
             CampoLista(
                 etiqueta = "Provincia",
@@ -208,7 +284,9 @@ private fun FormularioRegistro(
                 enabled = !guardando && vm.formulario.departamento.isNotBlank(),
                 marcador = "Selecciona…",
                 conBusqueda = true,
+                vista = vistaProvincia,
                 onElegir = vm::elegirProvincia,
+                onElegido = { alcance.launch { vistaDistrito.bringIntoView() } },
             )
             CampoLista(
                 etiqueta = "Distrito",
@@ -218,7 +296,9 @@ private fun FormularioRegistro(
                 enabled = !guardando && vm.formulario.provincia.isNotBlank(),
                 marcador = "Selecciona…",
                 conBusqueda = true,
+                vista = vistaDistrito,
                 onElegir = vm::elegirDistrito,
+                onElegido = { alcance.launch { vistaDireccion.bringIntoView() } },
             )
 
             EncabezadoSeccion(
@@ -233,8 +313,12 @@ private fun FormularioRegistro(
                 error = vm.errores.direccion,
                 enabled = !guardando,
                 siguiente = false,
+                vista = vistaDireccion,
                 onValor = vm::cambiarDireccion,
-                onSiguiente = { foco.clearFocus() },
+                onSiguiente = {
+                    foco.clearFocus()
+                    alcance.launch { vistaGrupo.bringIntoView() }
+                },
             )
             CampoLista(
                 etiqueta = "Grupo sanguíneo",
@@ -244,7 +328,9 @@ private fun FormularioRegistro(
                 enabled = !guardando,
                 marcador = "Selecciona…",
                 conBusqueda = false,
+                vista = vistaGrupo,
                 onElegir = vm::elegirGrupo,
+                onElegido = { alcance.launch { vistaTipo.bringIntoView() } },
             )
             Text(
                 text = "Tipo de asistente",
@@ -258,16 +344,14 @@ private fun FormularioRegistro(
                 elegido = vm.formulario.tipo,
                 enabled = !guardando,
                 error = vm.errores.tipo != null,
+                claveError = claveError(vm.errores.tipo),
+                vista = vistaTipo,
                 onElegir = vm::elegirTipo,
             )
-            vm.errores.tipo?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
-                )
-            }
+            MensajeError(
+                texto = vm.errores.tipo,
+                modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+            )
             Spacer(Modifier.height(8.dp))
         }
         Surface(color = Color.Transparent) {
@@ -277,31 +361,11 @@ private fun FormularioRegistro(
                     .background(MaterialTheme.colorScheme.background.copy(alpha = 0.94f))
                     .padding(horizontal = 20.dp, vertical = 12.dp),
             ) {
-                val listo = vm.camposCompletos == TOTAL_CAMPOS
-                Button(
+                BotonRegistrar(
+                    listo = vm.camposCompletos == TOTAL_CAMPOS,
+                    guardando = guardando,
                     onClick = vm::registrar,
-                    enabled = !guardando,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = if (!listo) ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    ) else ButtonDefaults.buttonColors(),
-                ) {
-                    if (guardando) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.5.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text("Guardando…")
-                    } else {
-                        Text("Registrar asistencia")
-                    }
-                }
+                )
             }
         }
     }
@@ -309,6 +373,23 @@ private fun FormularioRegistro(
 
 @Composable
 private fun TarjetaProgreso(completos: Int) {
+    // Muelle físico: la barra rebasa ligeramente antes de asentarse.
+    val avance by animateFloatAsState(
+        targetValue = completos / TOTAL_CAMPOS.toFloat(),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "avance",
+    )
+    val colorBarra by animateColorAsState(
+        targetValue = when (completos) {
+            TOTAL_CAMPOS -> EstadoCompleto
+            0 -> MaterialTheme.colorScheme.primary
+            else -> EstadoParcial
+        },
+        label = "colorBarra",
+    )
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -322,15 +403,25 @@ private fun TarjetaProgreso(completos: Int) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Has completado", style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    text = "$completos de $TOTAL_CAMPOS",
-                    style = FolioStyle,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                // Contador rodante: el dígito entra desde abajo al cambiar.
+                AnimatedContent(
+                    targetState = completos,
+                    transitionSpec = {
+                        slideInVertically { it } + fadeIn() togetherWith
+                            slideOutVertically { -it } + fadeOut()
+                    },
+                    label = "contador",
+                ) { n ->
+                    Text(
+                        text = "$n de $TOTAL_CAMPOS",
+                        style = FolioStyle,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
             Spacer(Modifier.height(10.dp))
             LinearProgressIndicator(
-                progress = { completos / TOTAL_CAMPOS.toFloat() },
+                progress = { avance },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(8.dp)
@@ -343,7 +434,7 @@ private fun TarjetaProgreso(completos: Int) {
                         )
                         contentDescription = "Progreso de llenado: $completos de $TOTAL_CAMPOS campos"
                     },
-                color = MaterialTheme.colorScheme.primary,
+                color = colorBarra,
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
             )
         }
@@ -370,35 +461,77 @@ private fun LineaPerforada() {
 
 @Composable
 private fun EncabezadoSeccion(titulo: String, completos: Int, total: Int) {
-    val punto = when {
-        completos == total -> EstadoCompleto
-        completos == 0 -> EstadoVacio
-        else -> EstadoParcial
-    }
+    val completa = completos == total
+    val punto by animateColorAsState(
+        targetValue = when {
+            completa -> EstadoCompleto
+            completos == 0 -> EstadoVacio
+            else -> EstadoParcial
+        },
+        label = "puntoSeccion",
+    )
+    val diametro by animateDpAsState(
+        targetValue = if (completa) 18.dp else 10.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "insigniaSeccion",
+    )
     Row(
         modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Check que aparece con fade al completar la sección; el tamaño anima el contenedor.
+        val checkAlfa by animateFloatAsState(
+            targetValue = if (completa) 1f else 0f,
+            label = "checkSeccion",
+        )
         Box(
             modifier = Modifier
-                .size(10.dp)
+                .size(diametro)
                 .clip(CircleShape)
                 .background(punto),
-        )
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checkAlfa > 0f) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = "Sección completa",
+                    tint = Color.White,
+                    modifier = Modifier
+                        .size(12.dp)
+                        .alpha(checkAlfa),
+                )
+            }
+        }
         Spacer(Modifier.width(8.dp))
         Text(
             text = titulo,
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.weight(1f),
         )
-        Text(
-            text = "$completos/$total",
-            style = FolioStyle,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        AnimatedContent(
+            targetState = completos,
+            transitionSpec = {
+                slideInVertically { it } + fadeIn() togetherWith
+                    slideOutVertically { -it } + fadeOut()
+            },
+            label = "fraccionSeccion",
+        ) { n ->
+            Text(
+                text = "$n/$total",
+                style = FolioStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
+/**
+ * Campo de texto con: sacudida al aparecer un error, check dibujado que se
+ * desvanece al validar, y auto-scroll al recibir foco.
+ */
 @Composable
 private fun CampoTexto(
     etiqueta: String,
@@ -406,30 +539,63 @@ private fun CampoTexto(
     error: String?,
     enabled: Boolean,
     siguiente: Boolean,
+    vista: BringIntoViewRequester,
     onValor: (String) -> Unit,
     onSiguiente: () -> Unit,
 ) {
-    OutlinedTextField(
-        value = valor,
-        onValueChange = onValor,
-        label = { Text(etiqueta) },
-        isError = error != null,
-        supportingText = error?.let { { Text(it) } },
-        enabled = enabled,
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(
-            capitalization = KeyboardCapitalization.Words,
-            keyboardType = KeyboardType.Text,
-            imeAction = if (siguiente) ImeAction.Next else ImeAction.Done,
-        ),
-        keyboardActions = KeyboardActions(
-            onNext = { onSiguiente() },
-            onDone = { onSiguiente() },
-        ),
+    val alcance = rememberCoroutineScope()
+    val sacudida = remember { Animatable(0f) }
+    val clave = claveError(error)
+    LaunchedEffect(clave) {
+        if (error != null) {
+            sacudida.animateTo(
+                targetValue = 0f,
+                animationSpec = keyframes {
+                    durationMillis = 420
+                    0f at 0
+                    -14f at 60
+                    12f at 130
+                    -9f at 200
+                    6f at 270
+                    -3f at 340
+                    0f at 420
+                },
+            )
+        }
+    }
+    Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 8.dp),
-    )
+            .bringIntoViewRequester(vista)
+            .offset { IntOffset(sacudida.value.toInt(), 0) },
+    ) {
+        OutlinedTextField(
+            value = valor,
+            onValueChange = onValor,
+            label = { Text(etiqueta) },
+            isError = error != null,
+            supportingText = error?.let { { MensajeError(it) } },
+            enabled = enabled,
+            singleLine = true,
+            trailingIcon = {
+                CheckCampo(visible = valor.isNotBlank() && error == null)
+            },
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Words,
+                keyboardType = KeyboardType.Text,
+                imeAction = if (siguiente) ImeAction.Next else ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(
+                onNext = { onSiguiente() },
+                onDone = { onSiguiente() },
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 8.dp)
+                .onFocusChanged {
+                    if (it.isFocused) alcance.launch { vista.bringIntoView() }
+                },
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -442,7 +608,9 @@ private fun CampoLista(
     enabled: Boolean,
     marcador: String,
     conBusqueda: Boolean,
+    vista: BringIntoViewRequester,
     onElegir: (String) -> Unit,
+    onElegido: () -> Unit,
 ) {
     var abierto by remember(valor, opciones) { mutableStateOf(false) }
     var consulta by remember(abierto, valor) { mutableStateOf(valor) }
@@ -453,10 +621,32 @@ private fun CampoLista(
             else opciones.filter { it.contains(q, ignoreCase = true) }
         }
     }
+    val sacudida = remember { Animatable(0f) }
+    val clave = claveError(error)
+    LaunchedEffect(clave) {
+        if (error != null) {
+            sacudida.animateTo(
+                targetValue = 0f,
+                animationSpec = keyframes {
+                    durationMillis = 420
+                    0f at 0
+                    -14f at 60
+                    12f at 130
+                    -9f at 200
+                    6f at 270
+                    -3f at 340
+                    0f at 420
+                },
+            )
+        }
+    }
     ExposedDropdownMenuBox(
         expanded = abierto && enabled,
         onExpandedChange = { if (enabled) abierto = it },
-        modifier = Modifier.padding(bottom = 8.dp),
+        modifier = Modifier
+            .padding(bottom = 8.dp)
+            .bringIntoViewRequester(vista)
+            .offset { IntOffset(sacudida.value.toInt(), 0) },
     ) {
         OutlinedTextField(
             value = if (conBusqueda) consulta else valor.ifBlank { marcador },
@@ -471,22 +661,25 @@ private fun CampoLista(
                 { Text("Buscar…") }
             } else null,
             isError = error != null,
-            supportingText = error?.let { { Text(it) } },
+            supportingText = error?.let { { MensajeError(it) } },
             enabled = enabled,
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             trailingIcon = {
-                if (conBusqueda && (consulta.isNotEmpty() || valor.isNotBlank())) {
-                    IconButton(
-                        onClick = {
-                            consulta = ""
-                            onElegir("")
+                when {
+                    conBusqueda && (consulta.isNotEmpty() || valor.isNotBlank()) ->
+                        IconButton(
+                            onClick = {
+                                consulta = ""
+                                onElegir("")
+                            }
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Limpiar selección")
                         }
-                    ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Limpiar selección")
-                    }
-                } else {
-                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = abierto && enabled)
+                    valor.isNotBlank() && error == null ->
+                        CheckCampo(visible = true)
+                    else ->
+                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = abierto && enabled)
                 }
             },
             colors = if (valor.isBlank()) ExposedDropdownMenuDefaults.outlinedTextFieldColors(
@@ -524,6 +717,7 @@ private fun CampoLista(
                         onClick = {
                             abierto = false
                             onElegir(opcion)
+                            onElegido()
                         },
                         trailingIcon = if (opcion == valor) {
                             { Icon(Icons.Filled.Check, contentDescription = "Seleccionado") }
@@ -543,10 +737,35 @@ private fun SelectorTipo(
     elegido: String,
     enabled: Boolean,
     error: Boolean,
+    claveError: Int,
+    vista: BringIntoViewRequester,
     onElegir: (String) -> Unit,
 ) {
+    val sacudida = remember { Animatable(0f) }
+    LaunchedEffect(claveError) {
+        if (error) {
+            sacudida.animateTo(
+                targetValue = 0f,
+                animationSpec = keyframes {
+                    durationMillis = 420
+                    0f at 0
+                    -14f at 60
+                    12f at 130
+                    -9f at 200
+                    6f at 270
+                    -3f at 340
+                    0f at 420
+                },
+            )
+        }
+    }
     val borde = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline
-    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+    SingleChoiceSegmentedButtonRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .bringIntoViewRequester(vista)
+            .offset { IntOffset(sacudida.value.toInt(), 0) },
+    ) {
         opciones.forEachIndexed { i, opcion ->
             SegmentedButton(
                 selected = opcion == elegido,
@@ -570,6 +789,153 @@ private fun SelectorTipo(
                     )
                 },
             )
+        }
+    }
+}
+
+/**
+ * Mensaje de error que se despliega con expansión vertical; aparece y
+ * desaparece sin saltos de layout.
+ */
+@Composable
+private fun MensajeError(texto: String?, modifier: Modifier = Modifier) {
+    AnimatedVisibility(
+        visible = texto != null,
+        enter = expandVertically(
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+        ) + fadeIn(),
+        exit = shrinkVertically(animationSpec = tween(160)) + fadeOut(animationSpec = tween(120)),
+        label = "mensajeError",
+    ) {
+        Text(
+            text = texto.orEmpty(),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+            modifier = modifier,
+        )
+    }
+}
+
+/**
+ * Check que se dibuja trazo a trazo al validar el campo y se desvanece tras
+ * [CHECK_VISIBLE_MS]. Decorativo: el mensaje de error lleva la información.
+ */
+@Composable
+private fun CheckCampo(visible: Boolean) {
+    var mostrado by remember { mutableStateOf(false) }
+    LaunchedEffect(visible) {
+        if (visible) {
+            mostrado = true
+            delay(CHECK_VISIBLE_MS)
+            mostrado = false
+        } else {
+            mostrado = false
+        }
+    }
+    AnimatedVisibility(
+        visible = mostrado,
+        enter = fadeIn(animationSpec = tween(150)),
+        exit = fadeOut(animationSpec = tween(300)),
+        label = "checkCampo",
+    ) {
+        TrazoCheck()
+    }
+}
+
+@Composable
+private fun TrazoCheck() {
+    val avance by animateFloatAsState(
+        targetValue = 1f,
+        animationSpec = tween(durationMillis = 380, easing = LinearEasing),
+        label = "trazoCheck",
+    )
+    val color = EstadoCompleto
+    Canvas(Modifier.size(24.dp)) {
+        val marca = Path().apply {
+            moveTo(size.width * 0.24f, size.height * 0.55f)
+            lineTo(size.width * 0.44f, size.height * 0.74f)
+            lineTo(size.width * 0.78f, size.height * 0.28f)
+        }
+        val medida = PathMeasure()
+        medida.setPath(marca, false)
+        val visible = Path()
+        medida.getSegment(0f, medida.length * avance, visible, true)
+        drawPath(
+            path = visible,
+            color = color,
+            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round),
+        )
+    }
+}
+
+/**
+ * Botón de envío con color animado (gris→primario), elevación que crece al
+ * estar listo y contenido con crossfade entre estados.
+ */
+@Composable
+private fun BotonRegistrar(listo: Boolean, guardando: Boolean, onClick: () -> Unit) {
+    val contenedor by animateColorAsState(
+        targetValue = if (listo) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.surfaceVariant,
+        label = "botonContenedor",
+    )
+    val contenido by animateColorAsState(
+        targetValue = if (listo) MaterialTheme.colorScheme.onPrimary
+        else MaterialTheme.colorScheme.onSurfaceVariant,
+        label = "botonContenido",
+    )
+    val elevacion by animateDpAsState(
+        targetValue = if (listo && !guardando) 4.dp else 0.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessLow,
+        ),
+        label = "botonElevacion",
+    )
+    Button(
+        onClick = onClick,
+        enabled = !guardando,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(54.dp),
+        shape = RoundedCornerShape(16.dp),
+        elevation = ButtonDefaults.buttonElevation(defaultElevation = elevacion),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = contenedor,
+            contentColor = contenido,
+            disabledContainerColor = contenedor,
+            disabledContentColor = contenido,
+        ),
+    ) {
+        AnimatedContent(
+            targetState = guardando,
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "botonEstado",
+        ) { ocupado ->
+            if (ocupado) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.5.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text("Guardando…")
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AnimatedVisibility(visible = listo, label = "botonCheck") {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Check, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                    }
+                    Text("Registrar asistencia")
+                }
+            }
         }
     }
 }
