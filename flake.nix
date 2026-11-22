@@ -7,6 +7,7 @@
     flake-utils.url = "github:numtide/flake-utils";
     unsareport.url = "github:UNSAReport/UNSAReport2?ref=dev";
   };
+
   outputs =
     {
       nixpkgs,
@@ -30,15 +31,6 @@
       in
       {
         devShells.default = pkgs.mkShell {
-          LD_LIBRARY_PATH =
-            with pkgs;
-            lib.makeLibraryPath [
-              stdenv.cc.cc
-              zlib
-              glib
-              libxcb
-              libglvnd
-            ];
           packages = pkgs.lib.flatten [
             (with pkgs; [
               android-tools
@@ -62,9 +54,7 @@
             export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           '';
           env = {
-            FONTCONFIG_FILE = pkgs.makeFontsConf {
-              fontDirectories = fonts;
-            };
+            TYPST_FONT_PATHS = pkgs.lib.concatMapStringsSep ":" (f: "${f}/share/fonts") fonts;
             JAVA_HOME = pkgs.jdk21.home;
           };
           buildInputs = [ pkgs.bashInteractive ];
