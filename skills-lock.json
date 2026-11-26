@@ -1,17 +1,24 @@
 {
-  "version": 1,
+  "version": 2,
   "skills": {
     "epis-unsa-report-writer": {
       "source": "alvaro9rqc/epis-unsa-report-writer",
       "sourceType": "github",
       "skillPath": "SKILL.md",
-      "computedHash": "d32cb98cf4e37e862734b6babc157d348517d5fe4e9e99e594cb8302daa244f4"
+      "computedHash": "694943cb0c892aa6506fb9ac3a846252e5e11fbef7b65ec0f876191924193d82"
     },
     "frontend-slides": {
       "source": "zarazhangrui/frontend-slides",
       "sourceType": "github",
       "skillPath": "SKILL.md",
-      "computedHash": "000d3359f7e63d5671f76270d7db249bc0593e6610fdbf601c3cf656e8f603b5"
+      "computedHash": "1c6781287ffc504332ec81a61bc7766d2fcee8d2c99d76a463e53bba4c55b840"
+    },
+    "humanizer": {
+      "source": "blader/humanizer",
+      "commit": "a32f24407364c74c812b43c15926d638bee1e072",
+      "sourceType": "github",
+      "skillPath": "SKILL.md",
+      "computedHash": "6da5d71e32eb66770b4c1ebe38b7e5c271bfca6290c9248aeb8449a84dbfe914"
     }
   }
 }

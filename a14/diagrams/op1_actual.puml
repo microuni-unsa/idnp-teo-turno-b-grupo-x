@@ -1,0 +1,22 @@
+@startuml
+skinparam dpi 150
+title OP-1: Flujo actual de invitación masiva
+
+actor Docente
+participant "InviteStudentsScreen" as Screen
+participant "InviteStudentsViewModel\nviewModelScope" as VM
+participant "service-invite-add\n(backend)" as Backend
+
+Docente -> Screen : pulsar agregar
+Screen -> VM : addSelected(ids)
+activate VM
+VM -> Backend : POST alta en lote
+alt el docente navega fuera o cierra la pantalla
+    VM -> VM : ViewModel destruido,\nscope cancelado
+    note right : el lote queda en\nestado desconocido:\npudo o no aplicarse\nen el servidor
+else el docente permanece en pantalla
+    Backend --> VM : confirmación
+    VM -> Screen : nómina actualizada\n+ insignia Nuevo
+end
+deactivate VM
+@enduml

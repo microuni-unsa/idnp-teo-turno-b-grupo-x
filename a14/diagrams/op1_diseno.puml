@@ -1,0 +1,39 @@
+@startuml
+skinparam dpi 150
+title OP-1: Diseño propuesto con intento inmediato y Worker garantizado
+
+actor Docente
+participant "InviteStudentsScreen" as Screen
+participant "InviteStudentsViewModel\nviewModelScope" as VM
+participant "WorkManager" as WM
+participant "InviteStudentsWorker" as Worker
+participant "service-invite-add\n(backend)" as Backend
+
+Docente -> Screen : pulsar agregar
+Screen -> VM : addSelected(ids)
+activate VM
+group intento inmediato (corrutina)
+    VM -> Backend : POST alta en lote
+    alt éxito inmediato
+        Backend --> VM : confirmación
+        VM -> Screen : nómina + insignia Nuevo
+    else fallo de red o pantalla destruida
+        VM -> WM : enqueue OneTimeWorkRequest\n(Data: ids, Constraints: CONNECTED,\nbackoff exponencial)
+        note right : solicitud persistida:\nsobrevive a la pantalla\ny al proceso
+    end
+end
+deactivate VM
+WM -> Worker : ejecuta cuando hay red
+activate Worker
+Worker -> Backend : POST alta en lote (idempotente)
+alt fallo transitorio
+    Worker -> WM : Result.retry()
+    note right : reintento con\nbackoff exponencial
+else éxito
+    Backend --> Worker : confirmación
+    Worker -> WM : Result.success()
+end
+deactivate Worker
+WM --> Screen : WorkInfo observado\npor la UI
+Screen -> Screen : refresca nómina\n+ insignia Nuevo
+@enduml

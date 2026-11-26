@@ -1,0 +1,24 @@
+@startuml
+skinparam dpi 150
+title OP-2: Programación de anuncios con AlarmManager
+
+start
+:docente guarda la programación;
+:persiste anuncio + fecha y hora + curso;
+:programa alarma en AlarmManager\ncon setExactAndAllowWhileIdle;
+note right
+  Tras Force Stop nada se ejecuta
+  hasta reabrir: al reabrir se
+  reconcilian las vencidas.
+end note
+:BroadcastReceiver despierta a la hora exacta\ny delega el envío mediante goAsync;
+if (¿hay red al vencer?) then (sí)
+  :POST a service-post-add;
+  :backend emite FCM a los estudiantes;
+  stop
+else (no)
+  :marca el anuncio como pendiente;
+  :publica al restablecer la conexión;
+  stop
+endif
+@enduml

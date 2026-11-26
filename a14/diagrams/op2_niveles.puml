@@ -1,0 +1,29 @@
+@startuml
+skinparam dpi 150
+title OP-2: Programación de anuncios en dos niveles
+
+start
+:docente guarda la programación;
+:persiste anuncio + fecha y hora + curso;
+note right
+  Tras Force Stop nada se ejecuta
+  hasta reabrir: al reabrir se
+  reconcilian las vencidas.
+end note
+if (¿puntualidad exigida?) then (aproximada)
+  :Nivel 1: OneTimeWorkRequest\ncon setInitialDelay;
+  :el sistema dispara en su ventana,\nincluso con app cerrada;
+else (exacta)
+  :Nivel 2: AlarmManager\nsetExactAndAllowWhileIdle;
+  :receiver mínimo delega el POST\na un Worker expedito;
+endif
+if (¿hay red al vencer?) then (sí)
+  :POST a service-post-add;
+  :backend emite FCM a los estudiantes;
+  stop
+else (no)
+  :encola con restricción CONNECTED;
+  :publica al volver la red;
+  stop
+endif
+@enduml
