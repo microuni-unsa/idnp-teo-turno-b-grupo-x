@@ -31,6 +31,16 @@
 #let table-text-size = 8.5pt
 #let table-header-weight = "bold"
 
+#let raw-block-fill = rgb("#FAF7F2")
+#let raw-block-stroke = 0.6pt + rgb("#E3DCD1")
+#let raw-block-inset = (x: 10pt, y: 8.5pt)
+#let raw-block-radius = 5pt
+#let raw-block-space-above = 0.9em
+#let raw-block-space-below = 0.9em
+#let raw-block-text-size = 7.6pt
+#let raw-block-font = "DejaVu Sans Mono"
+#let raw-block-text-fill = rgb("#1A1A1A")
+
 #let cover-logo-width = 5cm
 #let faculty = "FACULTAD DE INGENIERÍA DE PRODUCCIÓN Y SERVICIOS"
 #let school = "ESCUELA PROFESIONAL DE INGENIERÍA DE SISTEMAS"

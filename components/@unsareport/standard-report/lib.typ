@@ -94,6 +94,24 @@
   doc
 }
 
+#let apply-raw-rules(doc) = {
+  show raw.where(block: true): it => block(
+    fill: raw-block-fill,
+    inset: raw-block-inset,
+    radius: raw-block-radius,
+    stroke: raw-block-stroke,
+    width: 100%,
+    breakable: false,
+    above: raw-block-space-above,
+    below: raw-block-space-below,
+    [
+      #set text(size: raw-block-text-size, font: raw-block-font, fill: raw-block-text-fill)
+      #it
+    ],
+  )
+  doc
+}
+
 #let apply-indentation-rules(doc) = autoindent(
   doc,
   indent-width: indent-width,
@@ -276,6 +294,7 @@
 
   show: apply-typography-rules
   show: apply-heading-rules
+  show: apply-raw-rules
   show: apply-indentation-rules
   show: apply-table-figure-rules
 

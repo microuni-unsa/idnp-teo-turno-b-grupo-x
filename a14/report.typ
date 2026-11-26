@@ -15,21 +15,6 @@
   ),
 )
 
-#show raw.where(block: true): it => block(
-  fill: rgb("#FAF7F2"),
-  inset: (x: 10pt, y: 8.5pt),
-  radius: 5pt,
-  stroke: 0.6pt + rgb("#E3DCD1"),
-  width: 100%,
-  breakable: false,
-  above: 0.9em,
-  below: 0.9em,
-  [
-    #set text(size: 7.6pt, font: "DejaVu Sans Mono", fill: rgb("#1A1A1A"))
-    #it
-  ]
-)
-
 = Identificación de operaciones
 
 Se identifican dos operaciones candidatas a segundo plano en AlertaUNI: la invitación masiva de estudiantes, ya implementada, y la programación de mensajes y anuncios, propuesta como funcionalidad futura.
@@ -90,7 +75,7 @@ Cada operación se evalúa frente a las cinco situaciones de uso para definir su
 - ¿Debe ejecutarse mientras el usuario utiliza la aplicación? Sí. La acción parte de la pantalla y el docente espera confirmación rápida en la nómina y en un aviso emergente.
 - ¿Debe continuar si el usuario cambia de pantalla o abandona la aplicación? Sí. Navegar fuera destruye el ViewModel y cancela el viewModelScope. Una vez confirmada la selección de hasta 20 estudiantes, la orden debe completarse aunque el docente salga de esa vista.
 - ¿Debe ejecutarse incluso si el usuario cierra la aplicación? Sí, de forma diferida y garantizada. Si el docente cierra la aplicación, el sistema debe completar el envío en un proceso nuevo cuando se cumplan las condiciones, salvo que exista un Force Stop.
-- ¿Es necesario garantizar su ejecución posterior si no hay conexión a Internet? Sí. Si el docente pulsa agregar sin cobertura, no debe perder la selección ni repetir el proceso; el lote debe encolarse con restricción de red y reintentarse cuando vuelva la conexión.
+- ¿Es necesario garantizar su ejecución posterior si no hay conexión a Internet? Sí. Si el docente pulsa agregar sin cobertura, el lote debe encolarse con restricción de red y reintentarse al volver la conexión para evitar que pierda la selección o repita el proceso.
 - ¿Debe ejecutarse inmediatamente o puede esperar? Admite un enfoque híbrido: un intento inmediato en corrutina da respuesta rápida si hay red y pantalla abierta, mientras una vía diferida garantizada cubre caídas de red o cierre de la aplicación.
 
 == Programación de mensajes
@@ -98,7 +83,7 @@ Cada operación se evalúa frente a las cinco situaciones de uso para definir su
 - ¿Debe ejecutarse mientras el usuario utiliza la aplicación? Sí. Si el docente está viendo la aplicación a la hora programada, el anuncio se publica igual y la interfaz de usuario, en adelante UI, se actualiza mediante StateFlow hacia Compose.
 - ¿Debe continuar si el usuario cambia de pantalla o abandona la aplicación? Sí. Lo habitual es programar el anuncio y pasar a otra aplicación o apagar la pantalla; una corrutina ligada a la UI se cancelaría de inmediato.
 - ¿Debe ejecutarse incluso si el usuario cierra la aplicación? Sí. Programar un aviso para las 07:00 requiere que el sistema despierte la operación en un proceso nuevo aunque la aplicación esté cerrada y el teléfono en reposo. Tras un Force Stop nada se ejecuta hasta reabrir la aplicación, momento en que deben reconciliarse las programaciones vencidas.
-- ¿Es necesario garantizar su ejecución posterior si no hay conexión a Internet? Sí. Si a la hora programada no hay red, la publicación no debe descartarse: debe marcarse como pendiente para enviarse en cuanto se restablezca la conectividad, informando el retraso si corresponde.
+- ¿Es necesario garantizar su ejecución posterior si no hay conexión a Internet? Sí. Si a la hora programada no hay red, el sistema debe marcar la publicación como pendiente para enviarla en cuanto vuelva la conectividad e informar el retraso si corresponde.
 - ¿Debe ejecutarse inmediatamente o puede esperar? Se ejecuta en un momento futuro específico y requiere puntualidad exacta en el disparo, por ejemplo al inicio de una evaluación.
 
 = Selección del mecanismo tecnológico
@@ -118,15 +103,104 @@ La @fig-op1-diseno ilustra el flujo propuesto con intento inmediato en corrutina
   caption: [Diseño propuesto para la invitación masiva con intento inmediato y Worker garantizado],
 ) <fig-op1-diseno>
 
+Para implementar este respaldo, el Worker recibe los identificadores del curso y de los estudiantes en inputData, invoca studentRepository.addInvite y decide si la tarea finaliza o se reintenta según el resultado.
+
+```kotlin
+@HiltWorker
+class InviteStudentsWorker @AssistedInject constructor(
+    @Assisted context: Context,
+    @Assisted params: WorkerParameters,
+    private val studentRepository: StudentRepository
+) : CoroutineWorker(context, params) {
+
+    override suspend fun doWork(): Result {
+        val courseId = inputData.getString("courseCatalogId") ?: return Result.failure()
+        val ids = inputData.getStringArray("userIds")?.toList() ?: return Result.failure()
+
+        return studentRepository.addInvite(
+            InviteAddRequest(courseCatalogId = courseId, userIds = ids)
+        ).fold(
+            onSuccess = { Result.success() },
+            onFailure = { error ->
+                if (error is IOException) Result.retry() else Result.failure()
+            }
+        )
+    }
+}
+```
+
+Desde InviteStudentsViewModel, cuando el intento inmediato falla por red o la pantalla se cierra antes de completar la llamada, se encola la solicitud con restricción de conectividad y espera exponencial.
+
+```kotlin
+val constraints = Constraints.Builder()
+    .setRequiredNetworkType(NetworkType.CONNECTED)
+    .build()
+
+val request = OneTimeWorkRequestBuilder<InviteStudentsWorker>()
+    .setInputData(workDataOf("courseCatalogId" to courseCatalogId, "userIds" to ids.toTypedArray()))
+    .setConstraints(constraints)
+    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
+    .build()
+
+WorkManager.getInstance(context).enqueue(request)
+```
+
 == Programación de mensajes
 
 - ¿Por qué se eligió este mecanismo? Se elige AlarmManager porque la operación exige disparar el anuncio a una hora exacta elegida por el docente, incluso con el dispositivo en reposo y la aplicación cerrada.
-- ¿Qué comportamiento ofrece que resulta adecuado para la operación? El método setExactAndAllowWhileIdle despierta un BroadcastReceiver en el instante programado atravesando el modo Doze. El receptor mantiene una lógica mínima y delega el POST a service-post-add en una corrutina de corta duración usando goAsync, manteniendo los datos del anuncio persistidos localmente. Al completarse el envío en el servidor, FCM distribuye la notificación a los estudiantes por el flujo existente de MiFirebaseService.
-- ¿Qué limitaciones o consideraciones deben tenerse en cuenta? Desde Android 12 se requiere el permiso SCHEDULE_EXACT_ALARM, que el usuario puede revocar desde los ajustes, por lo que la aplicación debe verificarlo y avisar al docente si falta. Las alarmas exactas consumen batería y el sistema las restringe si se abusa de ellas. Además, las alarmas no persisten automáticamente tras un reinicio del dispositivo ni tras un Force Stop: es necesario registrar un receptor para BOOT_COMPLETED que reprograme las alarmas pendientes, reconciliar las vencidas al reabrir la aplicación y guardar el anuncio como pendiente si al disparar no hay conexión a Internet.
+- ¿Qué comportamiento ofrece que resulta adecuado para la operación? El método setExactAndAllowWhileIdle despierta un BroadcastReceiver en el instante programado atravesando el modo Doze. El receptor delega el POST a service-post-add en una corrutina de corta duración usando goAsync, guardando los datos del anuncio de forma local.
+- ¿Qué limitaciones o consideraciones deben tenerse en cuenta? Desde Android 12 se requiere el permiso SCHEDULE_EXACT_ALARM, que el usuario puede revocar desde los ajustes, por lo que la aplicación debe verificarlo y avisar al docente si falta. Además, las alarmas no persisten automáticamente tras un reinicio del dispositivo ni tras un Force Stop: es necesario registrar un receptor para BOOT_COMPLETED que reprograme las alarmas pendientes.
 
 La @fig-op2-diseno resume el flujo propuesto con AlarmManager y BroadcastReceiver.
 
 #figure(
-  image("img/op2_diseno.png", width: 85%),
+  image("img/op2_diseno.png", width: 65%),
   caption: [Diseño propuesto para la programación de anuncios con AlarmManager],
 ) <fig-op2-diseno>
+
+Al guardar la programación, se registra la alarma exacta con el identificador del borrador o anuncio local para que el sistema despierte la aplicación en la fecha elegida.
+
+```kotlin
+val intent = Intent(context, ScheduledPostReceiver::class.java)
+    .putExtra("scheduledPostId", scheduledPost.id)
+
+val pendingIntent = PendingIntent.getBroadcast(
+    context,
+    scheduledPost.id.toInt(),
+    intent,
+    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+)
+
+alarmManager.setExactAndAllowWhileIdle(
+    AlarmManager.RTC_WAKEUP,
+    scheduledPost.triggerAtMillis,
+    pendingIntent
+)
+```
+
+Cuando la alarma se dispara, ScheduledPostReceiver usa goAsync para ejecutar el envío en segundo plano sin bloquear el hilo principal y libera el receptor al terminar.
+
+```kotlin
+@AndroidEntryPoint
+class ScheduledPostReceiver : BroadcastReceiver() {
+    @Inject lateinit var repository: PostRepository
+    @Inject lateinit var scheduledPostDao: ScheduledPostDao
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val postId = intent.getLongExtra("scheduledPostId", -1L)
+        if (postId == -1L) return
+
+        val pendingResult = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val post = scheduledPostDao.getById(postId) ?: return@launch
+                repository.sendPost(post.toPostRequest())
+                    .onSuccess { scheduledPostDao.markSent(postId) }
+                    .onFailure { scheduledPostDao.markPendingRetry(postId) }
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+}
+```
